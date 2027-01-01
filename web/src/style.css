@@ -179,6 +179,29 @@ button.primary:hover:not(:disabled) { filter: brightness(1.1); border-color: var
 .banner p { font: 400 1.25rem/1.2 Marcellus, serif; }
 .banner button { white-space: nowrap; }
 
+.clock {
+  position: absolute;
+  right: 1.4rem;
+  bottom: 5.4rem;
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  min-width: 9.2rem;
+  padding: 0.35rem 0.8rem 0.45rem;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--rule);
+  border-radius: 4px;
+  color: var(--soft);
+  pointer-events: none;
+}
+.clock.far { top: 1.1rem; bottom: auto; }
+.clock span { grid-column: 1 / -1; font-size: 0.9rem; }
+.clock strong { font-size: 2.1rem; line-height: 1; text-align: right; }
+.clock small { min-width: 2.6rem; font-size: 1.2rem; }
+.clock.running { color: var(--ink); border-left-color: var(--accent); }
+.clock.low strong, .clock.low small { color: var(--bad); }
+
 /* Side panel */
 
 aside {
@@ -230,6 +253,10 @@ legend { padding: 0; color: var(--soft); margin-bottom: 0.3rem; }
 .segmented input:checked + span { background: var(--ink); color: var(--panel); }
 .segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: -3px; }
 .watch-white { display: block; margin-top: 0.7rem; color: var(--soft); }
+.controls { margin-top: 0.9rem; }
+.controls label { flex: 1 1 auto; }
+.controls span { padding: 0.15rem 0.4rem; text-align: center; line-height: 1.2; }
+.controls small { font-size: 0.85rem; }
 .watch-white select { color: var(--ink); margin-left: 0.3rem; }
 
 .puzzles { list-style: none; margin: -0.3rem 0; }
@@ -282,6 +309,39 @@ textarea { display: block; width: 100%; padding: 0.45rem 0.6rem; margin: 0.2rem 
 }
 .moves button:hover { background: var(--raised); }
 .moves [aria-current="true"] { background: var(--accent); color: var(--on-accent); }
+.moves b { margin-left: 0.15rem; }
+[data-grade="best"], [data-grade="good"] { --grade: var(--good); }
+[data-grade="inaccuracy"] { --grade: color-mix(in srgb, var(--bad) 45%, var(--soft)); }
+[data-grade="mistake"] { --grade: color-mix(in srgb, var(--bad) 75%, var(--soft)); }
+[data-grade="blunder"] { --grade: var(--bad); }
+.moves button:not([aria-current]) b, .verdict { color: var(--grade, inherit); }
+
+.opening { padding: 0.55rem 1.2rem 0.45rem; border-bottom: 1px solid var(--rule); }
+.opening p { font-size: 1.1rem; }
+.opening b { color: var(--accent); }
+.opening b:empty { display: none; }
+.book { display: flex; gap: 0.25rem; min-height: 1.8rem; margin-top: 0.25rem; overflow-x: auto; color: var(--soft); align-items: center; }
+.book button { min-height: 1.7rem; padding: 0 0.5rem; color: var(--ink); font-size: 0.95rem; }
+
+/* Review */
+
+#review-start { width: 100%; }
+progress { width: 100%; height: 0.5rem; margin-top: 0.7rem; accent-color: var(--accent); }
+.graph-frame { position: relative; margin-top: 0.8rem; }
+.graph-frame > span { position: absolute; left: 0.3rem; top: 0.1rem; z-index: 1; font-size: 0.8rem; color: #fff; mix-blend-mode: difference; pointer-events: none; }
+.graph-frame > span + span { top: auto; bottom: 0.1rem; }
+#graph { cursor: pointer; touch-action: none; background: var(--eval-black); border: 1px solid var(--rule); border-radius: 3px; }
+#graph svg { display: block; width: 100%; }
+#graph .white { fill: var(--eval-white); }
+#graph .zero { stroke: var(--soft); stroke-dasharray: 3 3; }
+#graph .curve { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+#graph .cursor { stroke: var(--accent); stroke-width: 2; }
+#graph .dot { fill: var(--grade); stroke: var(--panel); stroke-width: 1.5; }
+.verdict { margin-top: 0.5rem; font-size: 1.1rem; font-weight: 700; }
+.accuracy { width: 100%; margin-top: 0.5rem; border-collapse: collapse; text-align: right; }
+.accuracy th { font-weight: 400; color: var(--soft); }
+.accuracy tbody th { text-align: left; }
+.accuracy td:nth-child(2) { font-weight: 700; }
 
 .scrub { display: flex; gap: 0.3rem; padding: 0.5rem 1.2rem; }
 .scrub > button { min-width: 2.35rem; padding: 0 0.4rem; }
@@ -322,6 +382,11 @@ dialog img { display: block; width: 4.5rem; height: 4.5rem; }
   .evalbar output { left: auto; right: 0; top: -1.1rem; }
   .tools { bottom: 0.6rem; }
   .banner { top: 4.4rem; width: max-content; max-width: calc(100% - 1.5rem); }
+  .clock { right: 0.9rem; bottom: 3.7rem; min-width: 7.4rem; padding: 0.2rem 0.6rem 0.3rem; }
+  .clock.far { top: 4.2rem; bottom: auto; }
+  .clock strong { font-size: 1.5rem; }
+  .clock small { min-width: 2rem; font-size: 0.95rem; }
+  .clock:not([hidden]) ~ .banner { top: 8.4rem; }
   .banner p { font-size: 1.05rem; }
 }
 

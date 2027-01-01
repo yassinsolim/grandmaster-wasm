@@ -49,6 +49,8 @@ export interface BoardState {
   fen: string;
   /** The move that led here, or that was just taken back, in UCI. */
   move: string | null;
+  /** Whether that move waits for the one still on its way, instead of cutting it short. */
+  follow: boolean;
   lastMove: string | null;
   check: string | null;
   /** Moves the person may make now, in UCI. */
@@ -107,7 +109,7 @@ export class BoardView {
   private readonly environments = new Map<ThemeName, Texture>();
   private tweens: Tween[] = [];
   private theme!: Theme;
-  private state: BoardState = { fen: "", move: null, lastMove: null, check: null, legal: [], line: [], hint: null };
+  private state: BoardState = { fen: "", move: null, follow: false, lastMove: null, check: null, legal: [], line: [], hint: null };
   private placement: Placement = new Map();
   private selected: string | null = null;
   private hovered: string | null = null;
@@ -313,8 +315,9 @@ export class BoardView {
   }
 
   private apply({ glides, removed, added }: ReturnType<typeof transition>, animated: boolean): void {
-    // Anything still moving is put where it belongs first.
-    this.finishTweens();
+    // Anything still moving is put where it belongs first, or arrives before this starts.
+    if (!this.state.follow) this.finishTweens();
+    const starts = Math.max(performance.now(), ...this.tweens.map((tween) => tween.started + tween.duration));
     const moving = glides.map((glide) => ({ ...glide, piece: this.pieces.get(glide.from)! }));
     const taken = removed.map((square) => this.pieces.get(square)!);
     for (const { from } of glides) this.pieces.delete(from);
@@ -328,7 +331,7 @@ export class BoardView {
       this.animate(420, (t) => {
         const left = 1 - ease(Math.max(0, t - 0.55) / 0.45);
         piece.group.scale.setScalar(Math.max(left, 0.001));
-      }, () => this.discard(piece));
+      }, () => this.discard(piece), starts);
     }
     for (const { piece, to, become } of moving) {
       this.pieces.set(to, piece);
@@ -348,13 +351,13 @@ export class BoardView {
         const s = ease(t);
         piece.group.position.lerpVectors(start, target, s);
         piece.group.position.y = start.y * (1 - s) + lift * 4 * s * (1 - s);
-      }, arrive);
+      }, arrive, starts);
     }
     for (const [square, code] of added) {
       const piece = this.create(code);
       piece.group.position.copy(centre(square));
       this.pieces.set(square, piece);
-      if (animated) this.animate(260, (t) => piece.group.scale.setScalar(Math.max(ease(t), 0.001)));
+      if (animated) this.animate(260, (t) => piece.group.scale.setScalar(Math.max(ease(t), 0.001)), undefined, starts);
     }
     this.dirty = true;
   }
@@ -447,14 +450,14 @@ export class BoardView {
 
   // Animation
 
-  private animate(duration: number, step: (t: number) => void, done?: () => void): void {
+  private animate(duration: number, step: (t: number) => void, done?: () => void, started = performance.now()): void {
     if (duration === 0 || this.calm.matches) {
       step(1);
       done?.();
       this.dirty = true;
       return;
     }
-    this.tweens.push({ started: performance.now(), duration, step, done });
+    this.tweens.push({ started, duration, step, done });
   }
 
   private finishTweens(): void {

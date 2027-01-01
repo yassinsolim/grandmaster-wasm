@@ -141,24 +141,30 @@ impl Engine {
     }
 
     /// Searches every root move with a full window, best first. Much slower than [`Engine::search`]
-    /// at the same depth, but the scores of all moves are comparable.
+    /// at the same depth, but the scores of all moves are comparable. When the time runs out, the
+    /// ranking is that of the last depth finished.
     pub fn rank_moves(
         &mut self,
         game: &Game,
-        depth: i32,
+        limits: Limits,
         report: &mut dyn FnMut(&Telemetry),
     ) -> Vec<Telemetry> {
         let board = *game.board();
-        let mut run = Run::new(self, game, f64::INFINITY, report);
+        let mut run = Run::new(self, game, limits.time_ms, report);
         let mut ranked: Vec<(i32, Vec<Move>)> = Vec::new();
-        for depth in 1..=depth {
-            ranked.clear();
+        'deepening: for depth in 1..=limits.depth {
+            run.may_stop = depth > 1;
+            let mut scored = Vec::with_capacity(ranked.len());
             for &m in board.legal_moves().iter() {
                 let score = -run.descend(&board.make(m), depth - 1, -INFINITY, INFINITY, 1, true);
+                if run.stopped {
+                    break 'deepening;
+                }
                 run.extend_pv(0, m);
-                ranked.push((score, run.pv[0][..run.pv_len[0]].to_vec()));
+                scored.push((score, run.pv[0][..run.pv_len[0]].to_vec()));
             }
-            ranked.sort_by_key(|&(score, _)| -score);
+            scored.sort_by_key(|&(score, _)| -score);
+            ranked = scored;
             if let Some((score, line)) = ranked.first() {
                 run.pv[0][..line.len()].copy_from_slice(line);
                 run.pv_len[0] = line.len();

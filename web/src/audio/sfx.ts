@@ -30,13 +30,13 @@ export class Sfx {
     if (this.context.state === "suspended") void this.context.resume();
   }
 
-  /** The sound of a move, from its SAN. */
-  move(san: string): void {
-    if (san.includes("x")) this.capture();
-    else this.clack(0);
-    if (san.startsWith("O-O")) this.clack(0.13);
-    if (san.endsWith("#")) this.fanfare(0.25);
-    else if (san.endsWith("+")) this.chime(0.08);
+  /** The sound of a move, from its SAN, after `delay` seconds. */
+  move(san: string, delay = 0): void {
+    if (san.includes("x")) this.capture(delay);
+    else this.clack(delay);
+    if (san.startsWith("O-O")) this.clack(delay + 0.13);
+    if (san.endsWith("#")) this.fanfare(delay + 0.25);
+    else if (san.endsWith("+")) this.chime(delay + 0.08);
   }
 
   private clack(delay: number, loudness = 1): void {
@@ -46,10 +46,10 @@ export class Sfx {
     }
   }
 
-  private capture(): void {
-    this.tone("sine", 145, 0, 0.16, 0.8, 62);
-    this.burst(0, 500, 0.07, 0.6);
-    this.clack(0.045, 0.8);
+  private capture(delay: number): void {
+    this.tone("sine", 145, delay, 0.16, 0.8, 62);
+    this.burst(delay, 500, 0.07, 0.6);
+    this.clack(delay + 0.045, 0.8);
   }
 
   private chime(delay: number): void {

@@ -8,12 +8,19 @@ export type GameStatus =
   | "stalemate"
   | "threefold"
   | "fifty-moves"
-  | "insufficient";
+  | "insufficient"
+  // Not known to the rules; the session sets these.
+  | "timeout"
+  | "resigned";
 
 export interface Position {
   fen: string;
   /** Square of the king in check. */
   check: string | null;
+  /** Set where an opening gets its name, not after it. */
+  opening: { eco: string; name: string } | null;
+  /** Moves in SAN that the opening book knows here. */
+  book: string[];
 }
 
 export interface GameState {
@@ -62,6 +69,7 @@ interface Exports {
   undo(count: number): void;
   state(): number;
   pgn(): number;
+  book_move(seed: number): number;
   think(level: number, timeMs: number, seed: number): number;
   analyse(depth: number, timeMs: number): number;
   puzzles(): number;
@@ -124,9 +132,14 @@ export class Core {
     return JSON.parse(this.read(this.wasm.state()));
   }
 
-  pgn(white: string, black: string, date: string): string {
-    this.write([white, black, date].join("\n"));
+  pgn(white: string, black: string, date: string, result: string): string {
+    this.write([white, black, date, result].join("\n"));
     return this.read(this.wasm.pgn());
+  }
+
+  /** A random reply from the opening book in UCI, or "" outside it. */
+  bookMove(seed: number): string {
+    return this.read(this.wasm.book_move(seed));
   }
 
   think(level: number, timeMs: number, seed: number): Telemetry | null {

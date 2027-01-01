@@ -3,12 +3,14 @@ import "@fontsource/alegreya-sans/700.css";
 import "@fontsource/marcellus/400.css";
 import "./style.css";
 import { Sfx } from "./audio/sfx.ts";
+import { formatClock, LOW_MS, TIME_CONTROLS } from "./clock.ts";
 import { Core, type Side } from "./core.ts";
 import { describeEnd, formatCount, formatScore, numberedLine, whiteShare } from "./format.ts";
 import { type Kind, materialBalance, placementOf, turnOf } from "./position.ts";
 import { type BoardState, BoardView } from "./render/board-view.ts";
 import { pieceSymbol } from "./render/pieces.ts";
 import { theme, type ThemeName } from "./render/themes.ts";
+import { markOf, ReviewPanel } from "./review-panel.ts";
 import { LEVELS, type Seat, Session, type SessionEvent } from "./session.ts";
 import wasmUrl from "./wasm/grandmaster.wasm?url";
 import { EngineClient } from "./worker/client.ts";
@@ -17,6 +19,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const button = (id: string) => $<HTMLButtonElement>(id);
 
 const THEMES: ThemeName[] = ["marble", "obsidian", "neon"];
+const SIDES: Side[] = ["w", "b"];
 const SIDE_NAMES: Record<Side, string> = { w: "White", b: "Black" };
 
 /** Settings survive a reload where storage is allowed. */
@@ -53,31 +56,42 @@ async function start(): Promise<void> {
     puzzleDelayMs: 500,
     random: Math.random,
   });
+  const review = new ReviewPanel(() => new EngineClient(module), (ply) => session.show(ply), () => render());
 
   let showArrows = settings.get("arrows") !== "off";
   let shownPly = 0;
   let themeName: ThemeName = "marble";
+  let ticking = false;
 
   // Drawing
 
   function onEvent(event: SessionEvent): void {
-    if (event.type === "move") sfx.move(event.san);
+    if (event.type === "move") sfx.move(event.san, answeredAtOnce() ? 0.4 : 0);
     else if (event.type === "telemetry") {
       renderTelemetry();
       renderBoard();
     } else render();
   }
 
+  /** Whether the engine replied from its book while the person's piece was still moving. */
+  const answeredAtOnce = () => session.booked && !session.watching;
+
   function render(): void {
+    review.sync(session.state);
     renderBoard();
     renderMoves();
+    renderOpening();
     renderStatus();
     renderTelemetry();
     renderPuzzles();
+    renderClocks();
+    review.render(session.state, session.ply);
     const { state, ply, puzzle } = session;
     button("first").disabled = button("previous").disabled = ply === 0;
     button("last").disabled = button("next").disabled = session.live;
     button("undo").disabled = !session.canUndo;
+    button("resign").disabled = !session.canResign;
+    button("review-start").disabled = puzzle !== null || state.moves.length === 0 || review.running;
     button("hint").disabled = !session.humanToMove;
     button("analyse").disabled = puzzle !== null;
     button("analyse").setAttribute("aria-pressed", String(session.analysing));
@@ -99,14 +113,21 @@ async function start(): Promise<void> {
     const { state, ply, telemetry, hint, puzzle } = session;
     const position = state.positions[ply]!;
     const current = session.live && session.telemetryPly === ply;
+    const missed = showArrows ? review.missed(ply) : null;
     const board: BoardState = {
       fen: position.fen,
       move: (ply >= shownPly ? state.moves[ply - 1] : state.moves[ply]) ?? null,
+      follow: session.live && ply > shownPly && answeredAtOnce(),
       lastMove: state.moves[ply - 1] ?? null,
       check: position.check,
       legal: session.humanToMove ? state.legal : [],
       line: showArrows && !puzzle && current && !session.over && telemetry && (session.thinking || session.analysing) ? telemetry.pv : [],
-      hint: hint && session.live ? { move: hint, full: !puzzle || puzzle.hintLevel === 2 } : null,
+      hint:
+        hint && session.live
+          ? { move: hint, full: !puzzle || puzzle.hintLevel === 2 }
+          : missed
+            ? { move: missed, full: true }
+            : null,
     };
     shownPly = ply;
     view.show(board);
@@ -131,6 +152,14 @@ async function start(): Promise<void> {
       const entry = document.createElement("button");
       entry.type = "button";
       entry.textContent = san;
+      const grade = review.grade(i + 1);
+      const mark = markOf(grade);
+      if (mark) {
+        const annotation = document.createElement("b");
+        annotation.textContent = mark;
+        annotation.dataset.grade = grade!;
+        entry.append(annotation);
+      }
       if (session.ply === i + 1) entry.setAttribute("aria-current", "true");
       entry.addEventListener("click", () => session.show(i + 1));
       row.append(entry);
@@ -144,6 +173,46 @@ async function start(): Promise<void> {
         list.scrollTop = top - list.clientHeight / 2;
       }
     }
+  }
+
+  /** The opening reached by the position on show, and the moves the book knows from there. */
+  function renderOpening(): void {
+    const { state, ply, puzzle } = session;
+    const opening = puzzle ? null : state.positions.slice(0, ply + 1).findLast((position) => position.opening)?.opening;
+    $("opening").hidden = puzzle !== null;
+    $("opening-eco").textContent = opening?.eco ?? "";
+    $("opening-name").textContent = opening?.name ?? (state.moves.length === 0 ? "Opening book" : "No named opening");
+    const moves = (puzzle ? [] : state.positions[ply]!.book).map((san) => {
+      const entry = document.createElement("button");
+      entry.type = "button";
+      entry.textContent = san;
+      entry.title = `Play ${san}`;
+      entry.disabled = !session.humanToMove;
+      entry.addEventListener("click", () => session.play(san));
+      return entry;
+    });
+    $("book").replaceChildren(...(moves.length > 0 ? moves : ["Out of book"]));
+  }
+
+  function renderClocks(): void {
+    const { clock } = session;
+    for (const side of SIDES) {
+      const element = $(`clock-${side}`);
+      element.hidden = !clock;
+      if (!clock) continue;
+      const left = clock.remaining(side);
+      const [main, fraction] = formatClock(left);
+      $(`time-${side}`).textContent = main;
+      $(`fraction-${side}`).textContent = fraction;
+      element.classList.toggle("running", clock.running === side);
+      element.classList.toggle("low", left < LOW_MS);
+    }
+    if (!clock?.running || ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => {
+      ticking = false;
+      renderClocks();
+    });
   }
 
   function renderStatus(): void {
@@ -161,8 +230,8 @@ async function start(): Promise<void> {
       else if (puzzle.feedback === "wrong") [text, mood] = ["Not this one: it lets the king go. Try again.", "bad"];
       else if (state.moves.length > 0) [text, mood] = ["Right. Keep going.", "good"];
       else text = `${side} to move and mate in ${mateIn}.`;
-    } else if (session.over) text = describeEnd(state);
-    else if (!session.live) text = `Looking back at move ${session.ply} of ${state.moves.length}.`;
+    } else if (!session.live) text = `Looking back at move ${session.ply} of ${state.moves.length}.`;
+    else if (session.over) text = describeEnd(state);
     else {
       const seat = session.seats[state.turn];
       const check = state.positions.at(-1)!.check ? " You are in check." : "";
@@ -179,21 +248,25 @@ async function start(): Promise<void> {
       $("banner-text").textContent = puzzle ? "Solved" : describeEnd(state);
       const last = puzzle?.index === session.puzzles.length - 1;
       $("banner-action").textContent = puzzle ? (last ? "First puzzle" : "Next puzzle") : "New game";
+      button("banner-review").hidden = puzzle !== null || state.moves.length === 0;
     }
   }
 
   function renderTelemetry(): void {
     const { telemetry, state } = session;
-    const decided = session.over && state.winner;
-    const share = decided ? (state.winner === "w" ? 1 : 0) : session.over ? 0.5 : telemetry ? whiteShare(telemetry.score) : 0.5;
-    const text = decided ? state.result : session.over ? "½" : telemetry ? formatScore(telemetry.score) : "0.0";
+    const reviewed = session.live ? null : review.score(session.ply);
+    const score = reviewed ?? telemetry?.score;
+    const ended = session.over && !reviewed;
+    const decided = ended && state.winner;
+    const share = decided ? (state.winner === "w" ? 1 : 0) : ended || !score ? 0.5 : whiteShare(score);
+    const text = decided ? state.result : ended ? "½" : score ? formatScore(score) : "0.0";
     const upright = matchMedia("(min-width: 60.01rem)").matches;
     $("eval-white").style.transform = `${upright ? "scaleY" : "scaleX"}(${share})`;
     $("eval-text").textContent = text;
     $("evalbar").setAttribute("aria-label", `Evaluation ${text}, from White's side`);
     if (!telemetry) {
       for (const id of ["depth", "nodes", "nps", "tt"]) $(id).textContent = "–";
-      $("pv").textContent = "Its best line appears here while it thinks.";
+      $("pv").textContent = session.booked ? "Played from its opening book." : "Its best line appears here while it thinks.";
       return;
     }
     $("depth").textContent = `${telemetry.depth}/${telemetry.selectiveDepth}`;
@@ -263,8 +336,11 @@ async function start(): Promise<void> {
           ? { w: level, b: "human" }
           : { w: "human", b: level };
     face(side === "b" ? "b" : "w");
-    session.newGame(seats);
+    session.newGame(seats, undefined, chosenControl());
+    if (!matchMedia("(min-width: 60.01rem)").matches) window.scrollTo(0, 0);
   }
+
+  const chosenControl = () => TIME_CONTROLS[Number(new FormData($<HTMLFormElement>("setup")).get("control"))] ?? null;
 
   function startPuzzle(index: number): void {
     session.startPuzzle(index);
@@ -274,6 +350,7 @@ async function start(): Promise<void> {
   function face(side: Side): void {
     view.face(side);
     $("evalbar").classList.toggle("from-black", side === "b");
+    for (const other of SIDES) $(`clock-${other}`).classList.toggle("far", other !== side);
   }
 
   function setTheme(name: ThemeName): void {
@@ -307,6 +384,7 @@ async function start(): Promise<void> {
     analyse: () => session.setAnalysing(!session.analysing),
     hint: () => void session.suggest(),
     undo: () => session.undo(),
+    resign: () => session.resign(),
     sound: () => {
       sfx.muted = !sfx.muted;
       settings.set("sound", sfx.muted ? "off" : "on");
@@ -346,7 +424,7 @@ async function start(): Promise<void> {
   addEventListener("pointerdown", () => sfx.unlock(), { capture: true });
   addEventListener("keydown", () => sfx.unlock(), { capture: true });
 
-  const tabs = ["play", "tactics", "studio"];
+  const tabs = ["play", "tactics", "review", "studio"];
   const openTab = (name: string) => {
     for (const other of tabs) {
       const open = other === name;
@@ -375,6 +453,12 @@ async function start(): Promise<void> {
     $("opponents").append(label);
     $<HTMLSelectElement>("white-level").add(new Option(name, String(i), i === 3, i === 3));
   });
+  [{ name: "Unlimited", label: "No clock" }, ...TIME_CONTROLS].forEach(({ name, label: time }, i) => {
+    const label = document.createElement("label");
+    label.innerHTML = `<input type="radio" name="control" value="${i - 1}"><span><strong>${name}</strong><small>${time}</small></span>`;
+    label.querySelector("input")!.checked = i === 0;
+    $("controls").append(label);
+  });
   $("setup").addEventListener("change", () => {
     const watching = new FormData($<HTMLFormElement>("setup")).get("side") === "watch";
     $("watch-white").hidden = !watching;
@@ -389,6 +473,13 @@ async function start(): Promise<void> {
     if (puzzle) startPuzzle((puzzle.index + 1) % session.puzzles.length);
     else newGame();
   });
+  const startReview = () => {
+    openTab("review");
+    void review.start(session.state);
+    render();
+  };
+  button("review-start").addEventListener("click", startReview);
+  button("banner-review").addEventListener("click", startReview);
 
   session.puzzles.forEach(({ title, theme: motif, mateIn }, i) => {
     const item = document.createElement("li");
@@ -423,7 +514,8 @@ async function start(): Promise<void> {
     };
     const today = new Date();
     const pad = (n: number) => String(n).padStart(2, "0");
-    return core.pgn(name("w"), name("b"), `${today.getFullYear()}.${pad(today.getMonth() + 1)}.${pad(today.getDate())}`);
+    const date = `${today.getFullYear()}.${pad(today.getMonth() + 1)}.${pad(today.getDate())}`;
+    return core.pgn(name("w"), name("b"), date, session.state.result);
   };
   $("fen-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -431,7 +523,7 @@ async function start(): Promise<void> {
     // The person takes the side to move; the chosen opponent takes the other.
     const level = Number(new FormData($<HTMLFormElement>("setup")).get("level"));
     const seats: Record<Side, Seat> = turnOf(fen) === "w" ? { w: "human", b: level } : { w: level, b: "human" };
-    const error = session.newGame(seats, fen);
+    const error = session.newGame(seats, fen, chosenControl());
     if (error) return note(`Not loaded: ${error}.`, true);
     face(session.state.turn);
     note("Position loaded.");
@@ -482,6 +574,7 @@ async function start(): Promise<void> {
   press("arrows", showArrows);
   const saved = settings.get("theme") as ThemeName;
   setTheme(THEMES.includes(saved) ? saved : "marble");
+  face("w");
   render();
 
   // For the browser tests, which have to know where the squares are on screen.

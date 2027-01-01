@@ -4,10 +4,12 @@
 //! address it returns, then call the function. Functions that return text return its length and leave
 //! it at `output()`. An instance holds one game and one engine, and is used from a single thread.
 
+use grandmaster_core::book::{self, Opening};
 use grandmaster_core::game::{Status, Tags};
 use grandmaster_core::level::Level;
 use grandmaster_core::moves::SquareName;
 use grandmaster_core::puzzles::PUZZLES;
+use grandmaster_core::rng::Rng;
 use grandmaster_core::search::{Engine, Limits, Score, Telemetry};
 use grandmaster_core::{Board, Color, Game, mate, san};
 use std::cell::RefCell;
@@ -132,7 +134,7 @@ pub extern "C" fn state() -> usize {
     })
 }
 
-/// The game as PGN. Pass in the names of White and Black and the date, one per line.
+/// The game as PGN. Pass in the names of White and Black, the date and the result, one per line.
 #[unsafe(no_mangle)]
 pub extern "C" fn pgn() -> usize {
     respond(|session, input| {
@@ -142,7 +144,21 @@ pub extern "C" fn pgn() -> usize {
             white: line(),
             black: line(),
             date: line(),
+            result: lines.next(),
         });
+    })
+}
+
+/// A random reply from the opening book, in UCI; empty once the game has left it or is over.
+#[unsafe(no_mangle)]
+pub extern "C" fn book_move(seed: u32) -> usize {
+    respond(|session, _| {
+        if session.game.status() != Status::Playing {
+            return;
+        }
+        if let Some(m) = book::choose(session.game.board(), &mut Rng::new(u64::from(seed))) {
+            session.output = m.to_string();
+        }
     })
 }
 
@@ -271,10 +287,19 @@ fn write_state(out: &mut String, game: &Game) -> std::fmt::Result {
         };
         write!(
             out,
-            r#"{}{{"fen":"{}","check":{check}}}"#,
+            r#"{}{{"fen":"{}","check":{check},"opening":"#,
             if i > 0 { "," } else { "" },
             board.to_fen()
         )?;
+        match book::opening(board) {
+            Some(Opening { eco, name }) => {
+                write!(out, r#"{{"eco":"{eco}","name":{}}}"#, quote(name))?;
+            }
+            None => out.push_str("null"),
+        }
+        out.push_str(r#","book":["#);
+        list(out, book::replies(board).map(|m| san::to_san(board, m)))?;
+        out.push_str("]}");
     }
     out.push_str("]}");
     Ok(())

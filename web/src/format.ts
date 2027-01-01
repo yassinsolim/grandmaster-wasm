@@ -34,6 +34,12 @@ export function describeEnd(state: GameState): string {
       return "Draw: fifty moves without a capture or pawn move.";
     case "insufficient":
       return "Draw: neither side can give mate.";
+    case "timeout":
+      return state.winner
+        ? `${state.winner === "w" ? "White" : "Black"} wins on time.`
+        : "Draw: time ran out, but a bare king cannot win.";
+    case "resigned":
+      return state.winner === "w" ? "Black resigned. White wins." : "White resigned. Black wins.";
   }
 }
 
