@@ -1,0 +1,10 @@
+[package]
+name = "grandmaster-core"
+description = "Bitboard chess rules, search and evaluation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
