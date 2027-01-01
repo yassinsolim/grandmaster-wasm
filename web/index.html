@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en" data-theme="marble">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Grandmaster WASM</title>
+    <meta name="description" content="Play chess on a sculpted 3D board against a Rust engine that shows what it is thinking. Runs entirely in your browser." />
+    <meta name="theme-color" content="#d5d9d9" />
+    <link rel="icon" href="./favicon.svg" />
+    <script type="module" src="./src/main.ts"></script>
+  </head>
+  <body>
+    <main>
+      <section class="stage" aria-label="Chessboard">
+        <canvas id="board" aria-label="3D chessboard. Moves can also be typed in the move field."></canvas>
+        <h1>Grandmaster <span>WASM</span></h1>
+        <div class="evalbar" id="evalbar" role="img" aria-label="Evaluation even">
+          <div class="evalbar-white" id="eval-white"></div>
+          <output id="eval-text">0.0</output>
+        </div>
+        <div class="banner" id="banner" hidden>
+          <p id="banner-text"></p>
+          <button type="button" class="primary" id="banner-action"></button>
+        </div>
+        <div class="tools" role="toolbar" aria-label="Board">
+          <button type="button" id="flip" title="Turn the board around (F)">Flip</button>
+          <button type="button" id="flat" aria-pressed="false" title="Look straight down (2)">2D</button>
+          <button type="button" id="arrows" aria-pressed="true" title="Show the engine's best line as arrows (V)">Arrows</button>
+          <button type="button" id="analyse" aria-pressed="false" title="Keep evaluating while it is your move (A)">Analyse</button>
+          <button type="button" id="hint" title="Suggest a move (H)">Hint</button>
+          <button type="button" id="undo" title="Take back (U)">Undo</button>
+          <button type="button" id="sound" aria-pressed="true" title="Sound (M)">Sound</button>
+          <label class="theme">
+            <span class="visually-hidden">Board theme</span>
+            <select id="theme" title="Board theme (T)">
+              <option value="marble">Marble &amp; Walnut</option>
+              <option value="obsidian">Obsidian &amp; Gold</option>
+              <option value="neon">Glass Neon</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <aside>
+        <div class="tabs" role="tablist" aria-label="Mode">
+          <button type="button" role="tab" id="tab-play" aria-controls="panel-play" aria-selected="true">Play</button>
+          <button type="button" role="tab" id="tab-tactics" aria-controls="panel-tactics" aria-selected="false">Tactics</button>
+          <button type="button" role="tab" id="tab-studio" aria-controls="panel-studio" aria-selected="false">Studio</button>
+        </div>
+
+        <section role="tabpanel" id="panel-play" aria-labelledby="tab-play">
+          <form id="setup">
+            <fieldset class="opponents">
+              <legend>Opponent</legend>
+              <div id="opponents"></div>
+            </fieldset>
+            <div class="setup-row">
+              <fieldset class="segmented">
+                <legend class="visually-hidden">You play</legend>
+                <label><input type="radio" name="side" value="w" checked /><span>White</span></label>
+                <label><input type="radio" name="side" value="b" /><span>Black</span></label>
+                <label><input type="radio" name="side" value="watch" /><span>Watch</span></label>
+              </fieldset>
+              <button type="submit" class="primary" id="new-game">New game</button>
+            </div>
+            <label class="watch-white" id="watch-white" hidden>
+              White is played by
+              <select id="white-level"></select>
+            </label>
+          </form>
+        </section>
+
+        <section role="tabpanel" id="panel-tactics" aria-labelledby="tab-tactics" hidden>
+          <ol class="puzzles" id="puzzles"></ol>
+        </section>
+
+        <section role="tabpanel" id="panel-studio" aria-labelledby="tab-studio" hidden>
+          <form id="fen-form">
+            <label for="fen">Position (FEN)</label>
+            <textarea id="fen" rows="2" spellcheck="false" autocomplete="off"></textarea>
+            <div class="row">
+              <button type="submit">Load position</button>
+              <button type="button" id="copy-fen">Copy current</button>
+            </div>
+          </form>
+          <form id="pgn-form">
+            <label for="pgn">Game (PGN)</label>
+            <textarea id="pgn" rows="5" spellcheck="false" autocomplete="off"></textarea>
+            <div class="row">
+              <button type="submit">Load game</button>
+              <button type="button" id="export-pgn">Show current</button>
+              <button type="button" id="download-pgn">Download</button>
+            </div>
+          </form>
+          <p class="note" id="studio-note" role="status"></p>
+        </section>
+
+        <p class="status" id="status" role="status"></p>
+
+        <section class="sheet" aria-label="Moves">
+          <div class="moves" id="moves" tabindex="0" aria-label="Move list"></div>
+          <div class="scrub">
+            <button type="button" id="first" aria-label="First position" title="First position (Home)">&#x21E4;</button>
+            <button type="button" id="previous" aria-label="Previous move" title="Previous move (Left arrow)">&larr;</button>
+            <button type="button" id="next" aria-label="Next move" title="Next move (Right arrow)">&rarr;</button>
+            <button type="button" id="last" aria-label="Current position" title="Current position (End)">&#x21E5;</button>
+            <button type="button" id="pause" hidden>Pause</button>
+            <form id="type-move">
+              <input id="move-text" aria-label="Type a move" placeholder="Type a move, e.g. Nf3" autocomplete="off" spellcheck="false" />
+            </form>
+          </div>
+        </section>
+
+        <details class="engine" id="engine" open>
+          <summary>Engine</summary>
+          <dl class="readout">
+            <div><dt>Depth</dt><dd id="depth">&ndash;</dd></div>
+            <div><dt>Nodes</dt><dd id="nodes">&ndash;</dd></div>
+            <div><dt title="Nodes per second">NPS</dt><dd id="nps">&ndash;</dd></div>
+            <div><dt title="Share of positions found in the transposition table">TT hits</dt><dd id="tt">&ndash;</dd></div>
+          </dl>
+          <p class="line" id="pv">Its best line appears here while it thinks.</p>
+          <p class="material"><span>Material</span> <span id="material">even</span></p>
+          <p class="perft">
+            <button type="button" id="perft">Count moves to depth 5</button>
+            <span id="perft-result" role="status">Checks the rules against the known 4,865,609 from the start.</span>
+          </p>
+        </details>
+      </aside>
+    </main>
+
+    <dialog id="promotion" aria-label="Promote to">
+      <form method="dialog" id="promotion-choices"></form>
+    </dialog>
+  </body>
+</html>

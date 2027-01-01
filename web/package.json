@@ -1,0 +1,29 @@
+{
+  "name": "grandmaster-web",
+  "description": "3D chessboard and engine view for the grandmaster chess engine",
+  "private": true,
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "wasm": "node scripts/build-wasm.mjs",
+    "dev": "npm run wasm && vite",
+    "build": "npm run wasm && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "npm run wasm && vitest run",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@fontsource/alegreya-sans": "^6.0.3",
+    "@fontsource/marcellus": "^6.0.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
