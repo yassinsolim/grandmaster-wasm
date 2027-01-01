@@ -227,6 +227,7 @@ fn pgn_round_trip() {
         white: "A \"B\"",
         black: "C",
         date: "2027.01.01",
+        result: None,
     });
     assert!(pgn.contains("[White \"A \\\"B\\\"\"]"));
     assert!(pgn.ends_with("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 5. O-O f6 6. d4 exd4 7. Nxd4 c5 8.\nNb3 Qxd1 9. Rxd1 *\n"), "{pgn}");
@@ -247,6 +248,7 @@ fn pgn_round_trip() {
         white: "A",
         black: "B",
         date: "????.??.??",
+        result: None,
     });
     assert!(
         pgn.contains("[FEN \"r5k1/8/8/8/8/8/5PPP/6K1 b - - 0 30\"]")

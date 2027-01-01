@@ -18,8 +18,15 @@
           <div class="evalbar-white" id="eval-white"></div>
           <output id="eval-text">0.0</output>
         </div>
+        <div class="clock" id="clock-w" role="timer" aria-label="White's clock" hidden>
+          <span>White</span><strong id="time-w"></strong><small id="fraction-w"></small>
+        </div>
+        <div class="clock far" id="clock-b" role="timer" aria-label="Black's clock" hidden>
+          <span>Black</span><strong id="time-b"></strong><small id="fraction-b"></small>
+        </div>
         <div class="banner" id="banner" hidden>
           <p id="banner-text"></p>
+          <button type="button" id="banner-review">Analyze game</button>
           <button type="button" class="primary" id="banner-action"></button>
         </div>
         <div class="tools" role="toolbar" aria-label="Board">
@@ -29,6 +36,7 @@
           <button type="button" id="analyse" aria-pressed="false" title="Keep evaluating while it is your move (A)">Analyse</button>
           <button type="button" id="hint" title="Suggest a move (H)">Hint</button>
           <button type="button" id="undo" title="Take back (U)">Undo</button>
+          <button type="button" id="resign" title="Give up this game">Resign</button>
           <button type="button" id="sound" aria-pressed="true" title="Sound (M)">Sound</button>
           <label class="theme">
             <span class="visually-hidden">Board theme</span>
@@ -45,6 +53,7 @@
         <div class="tabs" role="tablist" aria-label="Mode">
           <button type="button" role="tab" id="tab-play" aria-controls="panel-play" aria-selected="true">Play</button>
           <button type="button" role="tab" id="tab-tactics" aria-controls="panel-tactics" aria-selected="false">Tactics</button>
+          <button type="button" role="tab" id="tab-review" aria-controls="panel-review" aria-selected="false">Review</button>
           <button type="button" role="tab" id="tab-studio" aria-controls="panel-studio" aria-selected="false">Studio</button>
         </div>
 
@@ -53,6 +62,9 @@
             <fieldset class="opponents">
               <legend>Opponent</legend>
               <div id="opponents"></div>
+            </fieldset>
+            <fieldset class="segmented controls" id="controls">
+              <legend class="visually-hidden">Time control</legend>
             </fieldset>
             <div class="setup-row">
               <fieldset class="segmented">
@@ -72,6 +84,29 @@
 
         <section role="tabpanel" id="panel-tactics" aria-labelledby="tab-tactics" hidden>
           <ol class="puzzles" id="puzzles"></ol>
+        </section>
+
+        <section role="tabpanel" id="panel-review" aria-labelledby="tab-review" hidden>
+          <button type="button" class="primary" id="review-start">Analyze game</button>
+          <progress id="review-progress" value="0" max="1" aria-label="Analysis progress" hidden></progress>
+          <p class="note" id="review-note" role="status"></p>
+          <div id="review-result" hidden>
+            <div class="graph-frame">
+              <span>+10</span><span>&minus;10</span>
+              <div id="graph" role="slider" tabindex="0" aria-label="Evaluation after each move" aria-valuemin="0"></div>
+            </div>
+            <p class="verdict" id="review-verdict"></p>
+            <p id="review-advice"></p>
+            <table class="accuracy">
+              <thead>
+                <tr><th scope="col"><span class="visually-hidden">Side</span></th><th scope="col">Accuracy</th><th scope="col">Best</th><th scope="col">Good</th><th scope="col" title="Inaccuracies">?!</th><th scope="col" title="Mistakes">?</th><th scope="col" title="Blunders">??</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">White</th><td id="accuracy-w"></td></tr>
+                <tr><th scope="row">Black</th><td id="accuracy-b"></td></tr>
+              </tbody>
+            </table>
+          </div>
         </section>
 
         <section role="tabpanel" id="panel-studio" aria-labelledby="tab-studio" hidden>
@@ -98,6 +133,10 @@
         <p class="status" id="status" role="status"></p>
 
         <section class="sheet" aria-label="Moves">
+          <div class="opening" id="opening">
+            <p id="opening-line"><b id="opening-eco"></b> <span id="opening-name"></span></p>
+            <div class="book" id="book" aria-label="Book moves"></div>
+          </div>
           <div class="moves" id="moves" tabindex="0" aria-label="Move list"></div>
           <div class="scrub">
             <button type="button" id="first" aria-label="First position" title="First position (Home)">&#x21E4;</button>

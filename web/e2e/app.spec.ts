@@ -71,15 +71,15 @@ async function colours(page: Page): Promise<number> {
   }, png);
 }
 
-test("plays e4 on the 3D board and the engine answers with its thoughts on show", async ({ page }) => {
+test("plays b4 on the 3D board and the engine answers with its thoughts on show", async ({ page }) => {
   expect(await page.evaluate(() => document.querySelector("canvas")!.getContext("webgl2") !== null)).toBe(true);
   expect(await colours(page)).toBeGreaterThan(60);
   await shoot(page, "marble");
 
   await page.locator(".opponent", { hasText: "Grandmaster WASM" }).click();
   await page.getByRole("button", { name: "New game" }).first().click();
-  await clickMove(page, "e2", "e4");
-  await expect.poll(async () => (await state(page)).moves[0]).toBe("e2e4");
+  await clickMove(page, "b2", "b4"); // not in its book, so it has to think
+  await expect.poll(async () => (await state(page)).moves[0]).toBe("b2b4");
   await expect(page.locator("#status")).toHaveText("Grandmaster WASM is thinking.");
   await expect(page.locator("#depth")).toHaveText(/^\d+\/\d+$/);
   await page.waitForTimeout(900);
@@ -214,8 +214,92 @@ test("engines play each other; the rules check counts 4,865,609", async ({ page 
   await shoot(page, "watch");
 });
 
+const milliseconds = async (page: Page, side: "w" | "b") => {
+  const [minutes, seconds] = (await page.locator(`#time-${side}`).textContent())!.split(":").map(Number);
+  return (minutes! * 60 + seconds!) * 1000 + Number(await page.locator(`#fraction-${side}`).textContent()) * 1000;
+};
+
+test("names the opening while it is played and takes moves from the book", async ({ page }) => {
+  // A loaded game leaves both sides to the person.
+  await page.getByRole("tab", { name: "Studio" }).click();
+  await page.locator("#pgn").fill("1. e4");
+  await page.getByRole("button", { name: "Load game" }).click();
+  await expect(page.locator("#opening-line")).toHaveText("B00 King's Pawn Opening");
+  await clickMove(page, "e7", "e5");
+  await clickMove(page, "g1", "f3");
+  await clickMove(page, "b8", "c6");
+  await clickMove(page, "f1", "c4");
+  await expect(page.locator("#opening-line")).toHaveText("C50 Italian Game");
+  expect((await state(page)).sans).toEqual(["e4", "e5", "Nf3", "Nc6", "Bc4"]);
+  await shoot(page, "italian-game");
+  await page.locator("#book").getByRole("button", { name: "Bc5" }).click();
+  await expect(page.locator("#opening-line")).toHaveText("C50 Italian Game: Giuoco Piano");
+  await page.locator("#previous").click();
+  await expect(page.locator("#opening-line")).toHaveText("C50 Italian Game");
+});
+
+test("answers from the book at once", async ({ page }) => {
+  await page.getByRole("button", { name: "New game" }).first().click();
+  const plies = await page.evaluate(() => {
+    const input = document.querySelector<HTMLInputElement>("#move-text")!;
+    input.value = "e4";
+    input.form!.requestSubmit();
+    return window.grandmaster.state().moves.length;
+  });
+  expect(plies).toBe(2);
+  await expect(page.locator("#pv")).toHaveText("Played from its opening book.");
+});
+
+test("blitz: clocks tick, moves earn two seconds, and resigning ends it", async ({ page }) => {
+  await page.getByText("Blitz").click();
+  await page.getByRole("button", { name: "New game" }).first().click();
+  await expect(page.locator("#clock-w")).toHaveClass(/running/);
+  const started = await milliseconds(page, "w");
+  await page.waitForTimeout(3000);
+  const waited = await milliseconds(page, "w");
+  expect(started - waited).toBeGreaterThan(2500);
+  await page.locator("#move-text").fill("b4");
+  await page.locator("#move-text").press("Enter");
+  // White's clock stands still now, two seconds richer than when the move was made.
+  const earned = await milliseconds(page, "w");
+  expect(earned).toBeGreaterThan(waited);
+  expect(earned).toBeLessThanOrEqual(waited + 2000);
+  await expect.poll(async () => (await state(page)).moves.length).toBe(2);
+  await expect(page.locator("#clock-w")).toHaveClass(/running/);
+  expect(await milliseconds(page, "b")).toBeGreaterThan(178_000);
+  await shoot(page, "blitz");
+  await page.locator("#resign").click();
+  await expect(page.locator("#banner-text")).toHaveText("White resigned. Black wins.");
+  await expect(page.locator("#clock-w")).not.toHaveClass(/running/);
+});
+
+test("analyzes a game: graph, accuracy, grades and the missed move", async ({ page }) => {
+  await page.getByRole("tab", { name: "Studio" }).click();
+  await page.locator("#pgn").fill("1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6 4. Qxf7# 1-0");
+  await page.getByRole("button", { name: "Load game" }).click();
+  await page.locator("#banner-review").click();
+  await expect(page.locator("#review-result")).toBeVisible();
+  for (const side of ["w", "b"]) await expect(page.locator(`#accuracy-${side}`)).toHaveText(/^\d+\.\d%$/);
+  const [white, black] = await Promise.all(["w", "b"].map((side) => page.locator(`#accuracy-${side}`).textContent()));
+  expect(parseFloat(white!)).toBeGreaterThan(parseFloat(black!));
+
+  const graph = (await page.locator("#graph").boundingBox())!;
+  await page.mouse.click(graph.x + (graph.width * 6) / 7, graph.y + graph.height / 2);
+  await expect(page.locator("#status")).toHaveText("Looking back at move 6 of 7.");
+  await expect(page.locator("#review-verdict")).toHaveText("3... Nf6 is a blunder.");
+  await expect(page.locator("#review-advice")).toHaveText(/^Best was \S+\. Evaluation .+ to M1\.$/);
+  await expect(page.locator(".moves [aria-current]")).toHaveText("Nf6??");
+  await shoot(page, "review");
+
+  await page.getByRole("tab", { name: "Play" }).click();
+  await page.getByRole("button", { name: "New game" }).first().click();
+  await expect(page.locator("#review-result")).toHaveCSS("display", "none");
+});
+
 test("fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByText("Rapid").click();
+  await page.getByRole("button", { name: "New game" }).first().click();
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await clickMove(page, "e2", "e4");
@@ -228,7 +312,7 @@ test("holds 60 FPS while the engine searches", async ({ page }) => {
   test.skip(process.env.GPU !== "1", "needs a graphics card");
   await page.locator(".opponent", { hasText: "Grandmaster WASM" }).click();
   await page.getByRole("button", { name: "New game" }).first().click();
-  await clickMove(page, "d2", "d4");
+  await clickMove(page, "b2", "b4");
   await expect(page.locator("#depth")).toHaveText(/^\d+\/\d+$/);
   const fps = await page.evaluate(
     () =>

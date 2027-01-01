@@ -169,6 +169,20 @@ fn respects_the_clock() {
 }
 
 #[test]
+fn every_level_respects_the_clock() {
+    let fen = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1";
+    let game = Game::from_fen(fen).unwrap();
+    for level in Level::ALL {
+        let mut engine = engine();
+        let started = Instant::now();
+        let line = level.think(&mut engine, &game, 5.0, 1, &mut |_| {});
+        let spent = started.elapsed().as_millis();
+        assert!(spent < 250, "{level:?} took {spent} ms");
+        assert!(game.board().legal_moves().contains(&line.unwrap().pv[0]));
+    }
+}
+
+#[test]
 fn mates_a_bare_king() {
     for fen in [
         "8/8/3k4/8/8/3K4/8/7Q w - - 0 1",

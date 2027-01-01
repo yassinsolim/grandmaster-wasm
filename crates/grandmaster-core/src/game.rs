@@ -73,6 +73,8 @@ pub struct Tags<'a> {
     pub black: &'a str,
     /// `YYYY.MM.DD`
     pub date: &'a str,
+    /// How the game ended, where the board alone does not show it: a resignation or a lost clock.
+    pub result: Option<&'a str>,
 }
 
 impl Game {
@@ -168,7 +170,7 @@ impl Game {
 
     pub fn to_pgn(&self, tags: &Tags) -> String {
         let start = &self.boards[0];
-        let result = self.status().result();
+        let result = tags.result.unwrap_or_else(|| self.status().result());
         let mut pgn = String::new();
         let mut tag = |name: &str, value: &str| {
             let value = value.replace('\\', "\\\\").replace('"', "\\\"");

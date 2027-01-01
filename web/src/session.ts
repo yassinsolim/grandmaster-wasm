@@ -1,6 +1,7 @@
 // What is being played and by whom. Knows nothing about the page, so tests can drive it directly.
+import { ChessClock, moveBudget, opponentOf, type TimeControl } from "./clock.ts";
 import type { Core, GameState, Puzzle, Side, Telemetry } from "./core.ts";
-import { START_FEN, turnOf } from "./position.ts";
+import { placementOf, START_FEN, turnOf } from "./position.ts";
 import type { Searcher } from "./worker/client.ts";
 import type { Line, Task } from "./worker/protocol.ts";
 
@@ -27,7 +28,7 @@ export type SessionEvent =
   | { type: "telemetry" };
 
 export interface SessionOptions {
-  /** Thinking time of the strongest level. */
+  /** Thinking time of the strongest level without a clock. */
   timeMs: number;
   /** Shortest time an engine takes over a move, so that its thoughts can be seen. */
   paceMs: number;
@@ -55,6 +56,11 @@ export class Session {
   readonly solved = new Set<number>();
   readonly puzzles: Puzzle[];
   error: string | null = null;
+  /** Null in a game without time limit. */
+  clock: ChessClock | null = null;
+  /** Whether the engine took the last move from its opening book. */
+  booked = false;
+  private flagTimer = 0;
   /** Changes whenever running work becomes outdated. */
   private epoch = 0;
 
@@ -88,11 +94,11 @@ export class Session {
     return !this.puzzle && this.seats.w !== "human" && this.seats.b !== "human";
   }
 
-  newGame(seats: Record<Side, Seat>, fen = START_FEN): string {
+  newGame(seats: Record<Side, Seat>, fen = START_FEN, control: TimeControl | null = null): string {
     const error = this.core.loadFen(fen);
     if (error) return error;
     this.seats = seats;
-    this.begin();
+    this.begin(control);
     return "";
   }
 
@@ -101,21 +107,27 @@ export class Session {
     const error = this.core.loadPgn(pgn);
     if (error) return error;
     this.seats = { w: "human", b: "human" };
-    this.begin();
+    this.begin(null);
     return "";
   }
 
-  private begin(): void {
+  private begin(control: TimeControl | null): void {
     this.interrupt();
     this.puzzle = null;
     this.paused = false;
     this.telemetry = null;
+    this.clock = control && new ChessClock(control);
+    this.state = this.core.state();
+    if (!this.over) this.clock?.start(this.state.turn);
     this.refresh();
+    this.watchFlag();
     void this.advance();
   }
 
   startPuzzle(index: number): void {
     this.interrupt();
+    this.clock = null;
+    this.watchFlag();
     this.core.loadFen(this.puzzles[index]!.fen);
     this.puzzle = { index, feedback: "ready", hintLevel: 0 };
     this.telemetry = null;
@@ -125,11 +137,62 @@ export class Session {
 
   /** Plays a move of the person at the board, in UCI or SAN; false if it is not allowed. */
   play(move: string): boolean {
-    if (!this.humanToMove || this.core.play(move) !== 1) return false;
+    if (!this.humanToMove || this.flagged() || this.core.play(move) !== 1) return false;
     this.interrupt();
-    this.refresh(true);
+    this.completeMove();
     void (this.puzzle ? this.judge(this.puzzle) : this.advance());
     return true;
+  }
+
+  /** Presses the clock for a move the rules have accepted, and shows it. */
+  private completeMove(booked = false): void {
+    this.clock?.press();
+    this.refresh(true, booked);
+    if (this.over) this.clock?.stop();
+    this.watchFlag();
+  }
+
+  /** Ends the game if the running clock is down; whether it was. */
+  private flagged(): boolean {
+    const side = this.clock?.running;
+    if (!side || this.clock!.remaining(side) > 0) return false;
+    const winner = opponentOf(side);
+    const pieces = [...placementOf(this.state.positions.at(-1)!.fen).values()];
+    // A bare king can never give mate, so it does not win on time either.
+    this.finish("timeout", pieces.some((piece) => piece[0] === winner && piece[1] !== "K") ? winner : null);
+    return true;
+  }
+
+  private watchFlag(): void {
+    clearTimeout(this.flagTimer);
+    const side = this.clock?.running;
+    if (!side) return;
+    this.flagTimer = Number(
+      setTimeout(() => {
+        if (!this.flagged()) this.watchFlag();
+      }, this.clock!.remaining(side) + 1),
+    );
+  }
+
+  /** Ends the game for a reason the board does not show. */
+  private finish(status: "timeout" | "resigned", winner: Side | null): void {
+    this.interrupt();
+    this.clock?.stop();
+    this.watchFlag();
+    const result = winner === null ? "1/2-1/2" : winner === "w" ? "1-0" : "0-1";
+    this.state = { ...this.state, status, winner, result, legal: [] };
+    this.emit({ type: "change" });
+  }
+
+  get canResign(): boolean {
+    return !this.over && !this.puzzle && !this.watching && this.state.moves.length > 0;
+  }
+
+  /** The person gives up; with two people at the board, the one to move. */
+  resign(): void {
+    if (!this.canResign) return;
+    const loser = this.seats[this.state.turn] === "human" ? this.state.turn : opponentOf(this.state.turn);
+    this.finish("resigned", opponentOf(loser));
   }
 
   private async judge(puzzle: PuzzleRun): Promise<void> {
@@ -174,22 +237,46 @@ export class Session {
     if (this.paused) return;
     const epoch = this.epoch;
     const started = performance.now();
+    const seed = Math.floor(this.options.random() * 2 ** 32);
+    const paceMs = this.paceMs;
+    const known = this.core.bookMove(seed);
+    if (known) {
+      // Against a person the book answers at once; two engines would rush through it unseen.
+      if (this.watching) await pause(paceMs);
+      if (epoch !== this.epoch || this.flagged()) return;
+      this.telemetry = null;
+      this.core.play(known);
+      this.completeMove(true);
+      void this.advance();
+      return;
+    }
     this.thinking = true;
     this.emit({ type: "change" });
-    const seed = Math.floor(this.options.random() * 2 ** 32);
-    const timeMs = seat === 2 ? this.options.timeMs / 2 : this.options.timeMs;
-    const found = await this.search({ kind: "think", level: seat, timeMs, seed });
+    const found = await this.search({ kind: "think", level: seat, timeMs: this.thinkingTime(seat), seed });
     if (epoch !== this.epoch) return;
-    if (found) await pause(Math.max(0, this.options.paceMs - (performance.now() - started)));
-    if (epoch !== this.epoch) return;
+    if (found) await pause(Math.max(0, paceMs - (performance.now() - started)));
+    if (epoch !== this.epoch || this.flagged()) return;
     this.thinking = false;
     if (found) {
       this.core.play(found.pv[0]!);
-      this.refresh(true);
+      this.completeMove();
       void this.advance();
     } else {
       this.emit({ type: "change" });
     }
+  }
+
+  /** The weaker levels stop at their depth; a clock limits all of them. */
+  private thinkingTime(level: number): number {
+    const { timeMs } = this.options;
+    const usual = level === 3 ? timeMs : level === 2 ? timeMs / 2 : Infinity;
+    if (!this.clock) return usual;
+    return Math.min(usual, moveBudget(this.clock.remaining(this.state.turn), this.clock.control.incrementMs));
+  }
+
+  private get paceMs(): number {
+    const { paceMs } = this.options;
+    return this.clock ? Math.min(paceMs, this.clock.remaining(this.state.turn) / 40) : paceMs;
   }
 
   private async analyse(): Promise<void> {
@@ -252,7 +339,7 @@ export class Session {
 
   get canUndo(): boolean {
     const { positions } = this.state;
-    if (this.puzzle) return false;
+    if (this.puzzle || this.clock) return false;
     if (this.watching) return positions.length > 1;
     return positions.slice(0, -1).some(({ fen }) => this.seats[turnOf(fen)] === "human");
   }
@@ -279,6 +366,9 @@ export class Session {
     if (this.paused === on) return;
     this.paused = on;
     this.interrupt();
+    if (on) this.clock?.stop();
+    else if (!this.over) this.clock?.start(this.state.turn);
+    this.watchFlag();
     this.emit({ type: "change" });
     void this.advance();
   }
@@ -292,9 +382,10 @@ export class Session {
     this.error = null;
   }
 
-  private refresh(moved = false): void {
+  private refresh(moved = false, booked = false): void {
     const following = !moved || this.live;
     this.hint = null;
+    this.booked = booked;
     this.state = this.core.state();
     if (following) this.ply = this.state.moves.length;
     this.emit({ type: "change" });

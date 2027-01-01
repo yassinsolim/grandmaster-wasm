@@ -28,7 +28,7 @@ impl Level {
         Level::Grandmaster,
     ];
 
-    /// Chooses a move; the first move of the returned line. `time_ms` bounds the two strong levels.
+    /// Chooses a move within `time_ms`; the first move of the returned line.
     pub fn think(
         self,
         engine: &mut Engine,
@@ -39,11 +39,14 @@ impl Level {
     ) -> Option<Telemetry> {
         match self {
             Level::Casual => casual(
-                engine.rank_moves(game, 3, report),
+                engine.rank_moves(game, Limits { depth: 3, time_ms }, report),
                 game.board(),
                 &mut Rng::new(seed),
             ),
-            Level::Tactician => sharpest(engine.rank_moves(game, 5, report), game.board()),
+            Level::Tactician => sharpest(
+                engine.rank_moves(game, Limits { depth: 5, time_ms }, report),
+                game.board(),
+            ),
             Level::Master => engine.search(game, Limits { depth: 9, time_ms }, report),
             Level::Grandmaster => engine.search(
                 game,

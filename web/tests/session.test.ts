@@ -19,7 +19,7 @@ test("the engine answers a move and its thoughts are kept", async () => {
   const { session } = await setup();
   session.newGame({ w: "human", b: 3 });
   expect(session.play("e5")).toBe(false);
-  expect(session.play("e2e4")).toBe(true);
+  expect(session.play("a2a4")).toBe(true);
   expect(session.humanToMove).toBe(false);
   await until(() => session.state.moves.length === 2);
   expect(session.humanToMove).toBe(true);
@@ -38,7 +38,7 @@ test("the engine opens when the person plays Black", async () => {
 test("a move made while the engine thinks for an older game never arrives", async () => {
   const { session } = await setup();
   session.newGame({ w: "human", b: 1 });
-  session.play("e4");
+  session.play("a4");
   session.newGame({ w: "human", b: 1 });
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(session.state.moves).toEqual([]);
@@ -47,9 +47,9 @@ test("a move made while the engine thinks for an older game never arrives", asyn
 test("undo returns to the person's turn, also while the engine thinks", async () => {
   const { session } = await setup();
   session.newGame({ w: "human", b: 1 });
-  session.play("e4");
+  session.play("a4");
   await until(() => session.humanToMove);
-  session.play("d4");
+  session.play("h4");
   session.undo();
   expect(session.state.moves).toHaveLength(2);
   session.undo();
@@ -115,4 +115,73 @@ test("a bad FEN keeps the running game", async () => {
   expect(session.newGame({ w: "human", b: 1 }, "nonsense")).not.toBe("");
   expect(session.state.sans).toEqual(["e4"]);
   expect(session.seats.b).toBe("human");
+});
+
+const bullet = { name: "Test", label: "", initialMs: 60_000, incrementMs: 0 };
+
+test("the engine answers from its book at once, without a search", async () => {
+  const { session, engine } = await setup();
+  session.newGame({ w: "human", b: 3 });
+  session.play("e4");
+  expect(session.state.moves).toHaveLength(2);
+  expect(session.humanToMove).toBe(true);
+  expect(session.booked).toBe(true);
+  expect(engine.tasks).toEqual([]);
+});
+
+test("an engine short of time thinks for less, and every level is limited", async () => {
+  const { session, engine } = await setup();
+  const budgets: number[] = [];
+  for (const [level, initialMs] of [[3, 1_200], [3, 600], [0, 600]] as const) {
+    session.newGame({ w: "human", b: level }, undefined, { ...bullet, initialMs });
+    session.play("a4");
+    await until(() => session.state.moves.length === 2);
+    const task = engine.tasks.at(-1)!;
+    budgets.push(task.kind === "think" ? task.timeMs : NaN);
+  }
+  expect(budgets[0]).toBeLessThanOrEqual(40);
+  expect(budgets[1]).toBeLessThanOrEqual(20);
+  expect(budgets[2]).toBeLessThanOrEqual(20);
+});
+
+test("running out of time loses, and nothing can be played after it", async () => {
+  const { session } = await setup();
+  session.newGame({ w: "human", b: 1 }, undefined, { ...bullet, initialMs: 40 });
+  expect(session.canUndo).toBe(false);
+  await until(() => session.over);
+  expect(session.state).toMatchObject({ status: "timeout", winner: "b", result: "0-1", legal: [] });
+  expect(session.play("e4")).toBe(false);
+  expect(session.clock!.remaining("w")).toBe(0);
+  expect(session.clock!.running).toBeNull();
+});
+
+test("a bare king does not win on time", async () => {
+  const { session } = await setup();
+  session.newGame({ w: "human", b: "human" }, "7k/8/8/8/8/8/P7/K7 w - - 0 1", { ...bullet, initialMs: 20 });
+  await until(() => session.over);
+  expect(session.state).toMatchObject({ status: "timeout", winner: null, result: "1/2-1/2" });
+});
+
+test("pausing stops the clock", async () => {
+  const { session } = await setup();
+  session.newGame({ w: 1, b: 1 }, undefined, bullet);
+  session.setPaused(true);
+  const side = session.state.turn;
+  const left = session.clock!.remaining(side);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(session.clock!.remaining(side)).toBe(left);
+  session.setPaused(false);
+  expect(session.clock!.running).toBe(side);
+  session.setPaused(true);
+});
+
+test("resigning while the engine thinks gives it the game", async () => {
+  const { session } = await setup();
+  session.newGame({ w: "human", b: 3 }, undefined, bullet);
+  expect(session.canResign).toBe(false);
+  session.play("a4");
+  session.resign();
+  expect(session.state).toMatchObject({ status: "resigned", winner: "b", result: "0-1" });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(session.state.moves).toEqual(["a2a4"]);
 });
