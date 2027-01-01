@@ -1,0 +1,16 @@
+[package]
+name = "grandmaster-wasm"
+description = "WebAssembly interface for the grandmaster chess engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+grandmaster-core = { path = "../grandmaster-core" }
+
+[lints]
+workspace = true
